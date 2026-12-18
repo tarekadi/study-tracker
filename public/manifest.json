@@ -1,0 +1,10 @@
+{
+  "name": "Pathshala Desk — Study Tracker",
+  "short_name": "Pathshala Desk",
+  "description": "অফলাইন-ফার্স্ট স্টাডি ট্র্যাকার, কানবান, ফোকাস মোড ও শিক্ষক মূল্যায়ন সিস্টেম",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#16181d",
+  "theme_color": "#52b788",
+  "orientation": "any"
+}
