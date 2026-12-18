@@ -33,11 +33,7 @@ export default function TeacherAssignPage() {
   const [subjectId, setSubjectId] = useState('');
   const [topicId, setTopicId] = useState('');
   const [instruction, setInstruction] = useState('');
-  const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().split('T')[0];
-  });
+  const [dueDate, setDueDate] = useState('');
   const [msg, setMsg] = useState('');
 
   async function loadAll() {
@@ -68,6 +64,9 @@ export default function TeacherAssignPage() {
   }
 
   useEffect(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    setDueDate(d.toISOString().split('T')[0]);
     void loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
