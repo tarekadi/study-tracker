@@ -1,64 +1,164 @@
 import { NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { connectDB } from '@/lib/mongodb';
-import ExamMark from '@/models/ExamMark';
+import KanbanTask from '@/models/KanbanTask';
+import TopicProgress from '@/models/TopicProgress';
+import Topic from '@/models/Topic';
+import DailySnapshot from '@/models/DailySnapshot';
+import User from '@/models/User';
 import { getSession } from '@/lib/auth';
 
-export async function GET() {
+async function resolveStudentKey(input?: string | null): Promise<{
+  code: string;
+  objectId: string | null;
+}> {
+  const session = await getSession();
+  const code = input?.trim().toUpperCase() || session?.userCode || 'STD-2026-01';
+  if (session?.userId && mongoose.Types.ObjectId.isValid(session.userId)) {
+    return { code, objectId: session.userId };
+  }
+  const user = await User.findOne({ userCode: code }).select('_id').lean();
+  return { code, objectId: user ? String(user._id) : null };
+}
+
+export async function GET(req: Request) {
   try {
     await connectDB();
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-    }
+    const { searchParams } = new URL(req.url);
+    const { code } = await resolveStudentKey(searchParams.get('studentId'));
 
-    const filter = session.role === 'student' ? { studentId: session.userId } : {};
-    const marks = await ExamMark.find(filter)
-      .sort({ examDate: -1 })
-      .limit(100)
+    const tasks = await KanbanTask.find({ studentId: code })
+      .sort({ orderIndex: 1, updatedAt: -1 })
       .lean();
 
-    return NextResponse.json({ ok: true, marks });
+    return NextResponse.json({ ok: true, tasks });
   } catch (err) {
-    console.error('GET /api/exams error:', err);
-    return NextResponse.json({ ok: false, error: 'Failed to load exams' }, { status: 500 });
+    console.error('GET /api/kanban error:', err);
+    return NextResponse.json({ ok: false, error: 'Failed to load kanban' }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
     await connectDB();
-    const session = await getSession();
-    if (!session || session.role === 'student') {
-      return NextResponse.json({ ok: false, error: 'Forbidden' }, { status: 403 });
-    }
-
     const body = (await req.json()) as {
-      studentId: string;
-      topicId: string;
-      type?: 'manual' | 'mcq' | 'short' | 'long' | 'assignment';
-      fullMarks?: number;
-      obtainedMarks: number;
-      feedback?: string;
+      studentId?: string;
+      topicId?: string;
+      topicIds?: string[];
+      targetId?: string;
+      status?: 'planned' | 'reading' | 'done';
+      fromStatus?: string;
     };
 
-    if (!body.studentId || !body.topicId || body.obtainedMarks === undefined) {
-      return NextResponse.json({ ok: false, error: 'Missing required fields' }, { status: 400 });
+    const { code, objectId } = await resolveStudentKey(body.studentId);
+    const status = body.status || 'planned';
+
+    if (Array.isArray(body.topicIds) && body.topicIds.length > 0) {
+      const validIds = body.topicIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+      const ops = validIds.map((tid) => ({
+        updateOne: {
+          filter: { studentId: code, topicId: tid },
+          update: {
+            $setOnInsert: {
+              studentId: code,
+              topicId: tid,
+              targetId:
+                body.targetId && mongoose.Types.ObjectId.isValid(body.targetId)
+                  ? body.targetId
+                  : undefined,
+              status: 'planned',
+              orderIndex: 0,
+            },
+          },
+          upsert: true,
+        },
+      }));
+      if (ops.length > 0) {
+        await KanbanTask.bulkWrite(ops);
+      }
+      const tasks = await KanbanTask.find({ studentId: code }).sort({ updatedAt: -1 }).lean();
+      return NextResponse.json({ ok: true, tasks });
     }
 
-    const mark = await ExamMark.create({
-      studentId: body.studentId,
-      teacherId: session.userId,
-      topicId: body.topicId,
-      type: body.type || 'manual',
-      fullMarks: body.fullMarks ?? 10,
-      obtainedMarks: body.obtainedMarks,
-      feedback: body.feedback?.trim() || '',
-      examDate: new Date(),
-    });
+    if (!body.topicId || !mongoose.Types.ObjectId.isValid(body.topicId)) {
+      return NextResponse.json({ ok: false, error: 'Valid topicId required' }, { status: 400 });
+    }
 
-    return NextResponse.json({ ok: true, mark });
+    const task = await KanbanTask.findOneAndUpdate(
+      { studentId: code, topicId: body.topicId },
+      {
+        $set: {
+          studentId: code,
+          topicId: body.topicId,
+          targetId:
+            body.targetId && mongoose.Types.ObjectId.isValid(body.targetId)
+              ? body.targetId
+              : undefined,
+          status,
+        },
+      },
+      { upsert: true, returnDocument: 'after' }
+    ).lean();
+
+    if (objectId) {
+      const topic = await Topic.findById(body.topicId).select('subjectId chapterId').lean();
+      if (topic) {
+        await TopicProgress.findOneAndUpdate(
+          { studentId: objectId, topicId: body.topicId },
+          {
+            $set: {
+              studentId: objectId,
+              topicId: body.topicId,
+              chapterId: topic.chapterId,
+              subjectId: topic.subjectId,
+              isCompleted: status === 'done',
+            },
+          },
+          { upsert: true }
+        );
+      }
+    }
+
+    if (body.fromStatus && body.fromStatus !== status && objectId) {
+      const today = new Date().toISOString().split('T')[0];
+      await DailySnapshot.findOneAndUpdate(
+        { studentId: objectId, date: today },
+        {
+          $push: {
+            kanbanHistory: {
+              topicId: body.topicId,
+              fromStatus: body.fromStatus,
+              toStatus: status,
+              changedAt: new Date(),
+            },
+          },
+        },
+        { upsert: true }
+      );
+    }
+
+    return NextResponse.json({ ok: true, task });
   } catch (err) {
-    console.error('POST /api/exams error:', err);
-    return NextResponse.json({ ok: false, error: 'Failed to save mark' }, { status: 500 });
+    console.error('POST /api/kanban error:', err);
+    return NextResponse.json({ ok: false, error: 'Failed to update kanban' }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    await connectDB();
+    const { searchParams } = new URL(req.url);
+    const topicId = searchParams.get('topicId');
+    const { code } = await resolveStudentKey(searchParams.get('studentId'));
+
+    if (!topicId || !mongoose.Types.ObjectId.isValid(topicId)) {
+      return NextResponse.json({ ok: false, error: 'Invalid topicId' }, { status: 400 });
+    }
+
+    await KanbanTask.findOneAndDelete({ studentId: code, topicId });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/kanban error:', err);
+    return NextResponse.json({ ok: false, error: 'Failed to delete card' }, { status: 500 });
   }
 }

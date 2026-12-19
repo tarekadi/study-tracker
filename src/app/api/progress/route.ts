@@ -4,16 +4,23 @@ import { connectDB } from '@/lib/mongodb';
 import TopicProgress from '@/models/TopicProgress';
 import Topic from '@/models/Topic';
 import User from '@/models/User';
+import { getSession } from '@/lib/auth';
 
 async function resolveUserId(input?: string | null): Promise<string | null> {
-  if (!input) return null;
-  if (mongoose.Types.ObjectId.isValid(input)) return input;
-  const user = await User.findOne({ userCode: input.trim().toUpperCase() }).select('_id').lean();
-  return user ? String(user._id) : null;
+  if (input) {
+    if (mongoose.Types.ObjectId.isValid(input)) return input;
+    const user = await User.findOne({ userCode: input.trim().toUpperCase() }).select('_id').lean();
+    if (user) return String(user._id);
+  }
+  const session = await getSession();
+  if (session?.userId && mongoose.Types.ObjectId.isValid(session.userId)) {
+    return session.userId;
+  }
+  return null;
 }
 
 interface ProgressPayload {
-  studentId: string;
+  studentId?: string;
   mode: 'topic' | 'chapter';
   topicId?: string;
   chapterId?: string;

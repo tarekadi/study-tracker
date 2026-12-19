@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { connectDB } from '@/lib/mongodb';
 import Assignment from '@/models/Assignment';
+import User from '@/models/User';
 import { getSession } from '@/lib/auth';
+
+async function resolveStudentObjectId(input: string): Promise<string | null> {
+  if (mongoose.Types.ObjectId.isValid(input)) return input;
+  const user = await User.findOne({ userCode: input.trim().toUpperCase() }).select('_id').lean();
+  return user ? String(user._id) : null;
+}
 
 export async function GET() {
   try {
@@ -47,9 +55,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Missing required fields' }, { status: 400 });
     }
 
+    const resolvedStudentId = await resolveStudentObjectId(body.studentId);
+    if (!resolvedStudentId) {
+      return NextResponse.json({ ok: false, error: 'Student not found' }, { status: 404 });
+    }
+
     const created = await Assignment.create({
       teacherId: session.userId,
-      studentId: body.studentId,
+      studentId: resolvedStudentId,
       subjectId: body.subjectId,
       topicId: body.topicId || undefined,
       instruction: body.instruction.trim(),

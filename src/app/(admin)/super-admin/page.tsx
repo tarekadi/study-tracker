@@ -37,7 +37,7 @@ interface UserRow {
   _id: string;
   name: string;
   email: string;
-  role: 'student' | 'teacher' | 'superadmin';
+  role: 'student' | 'teacher' | 'admin';
   userCode: string;
   createdAt?: string;
 }
@@ -672,7 +672,7 @@ export default function SuperAdminDashboardPage() {
                               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                                 u.role === 'teacher'
                                   ? 'bg-cyan-500/20 text-cyan-200'
-                                  : u.role === 'superadmin'
+                                  : u.role === 'admin'
                                   ? 'bg-rose-500/20 text-rose-200'
                                   : 'bg-emerald-500/20 text-emerald-200'
                               }`}
